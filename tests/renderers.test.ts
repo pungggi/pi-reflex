@@ -34,7 +34,7 @@ function render(
   const renderers = reflexToolRendererResolver(toolName, () => undefined)!;
   const comp = renderers.renderResult!(result, { expanded, isPartial: false }, plainTheme, (context ?? {}) as never);
   // Text pads every line to the terminal width — trim for assertions.
-  return (comp as { render: (w: number) => string[] }).render(200).map((l) => l.trimEnd());
+  return (comp as { render: (w: number) => readonly string[] }).render(200).map((l) => l.trimEnd());
 }
 
 describe("reflexToolFromName", () => {
