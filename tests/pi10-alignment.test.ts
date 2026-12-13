@@ -393,7 +393,8 @@ describe("pi < 0.99 host: a missing newer API must not fail the whole extension"
       expect(mcpServers).toEqual([]);
       expect(err).toHaveBeenCalledTimes(1);
       const warning = String(err.mock.calls[0]![0]);
-      expect(warning).toMatch(/needs pi ≥ 0\.99/);
+      expect(warning).toMatch(/pi ≥ 0\.99/);
+      expect(warning).toMatch(/no registerVirtualModel on this host/);
       expect(warning).toMatch(/classifier models \(reflex\/\*\)/);
       expect(warning).toMatch(/reflex\/auto router/);
       expect(warning).not.toMatch(/MCP/); // PI_REFLEX_MCP is off: not a gap
@@ -410,11 +411,11 @@ describe("pi < 0.99 host: a missing newer API must not fail the whole extension"
     });
     expect(calls).toHaveLength(1);
     expect(calls[0]!.message).toBe(
-      "pi-reflex ready: decision tools (engine loads on first use); not registered on this pi host (needs pi ≥ 0.99): classifier models (reflex/*), reflex/auto router",
+      "pi-reflex ready: decision tools (engine loads on first use); not registered on this pi host: classifier models (reflex/*) and reflex/auto router: no registerVirtualModel on this host (pi ≥ 0.99)",
     );
 
     const status = await reflexStatus({}, { legacyHost: true });
-    expect(status).toMatch(/classifier: unavailable .*needs pi ≥ 0\.99/);
+    expect(status).toMatch(/classifier: unavailable .*registerVirtualModel/);
     expect(status).toMatch(/router: unavailable .*registerVirtualModel/);
     expect(status).not.toContain("reflex/auto tiers");
     expect(status).not.toMatch(/router backend/);
@@ -424,7 +425,7 @@ describe("pi < 0.99 host: a missing newer API must not fail the whole extension"
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       expect(activateCapturing({ PI_REFLEX_MCP: "1" }, undefined, { legacyHost: true }).mcpServers).toEqual([]);
-      expect(String(err.mock.calls[0]![0])).toMatch(/MCP server \(PI_REFLEX_MCP=1\)/);
+      expect(String(err.mock.calls[0]![0])).toMatch(/MCP server \(PI_REFLEX_MCP=1\): no registerMcpServer on this host/);
       const status = await reflexStatus({ PI_REFLEX_MCP: "1" }, { legacyHost: true });
       expect(status).toMatch(/mcp: unavailable .*registerMcpServer/);
     } finally {

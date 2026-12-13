@@ -266,6 +266,12 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
   // Surfaces this host cannot run, filled in as they are reached. pi ≥ 0.99 has
   // them all; an older host gets the decision tools only.
   const unavailable: string[] = [];
+  // Each entry names the API it was gated on: that is the observed fact. The
+  // version is where standard pi introduced that API (both are 0.99.0), so a
+  // host with one API but not the other is described by what it actually lacks.
+  const skip = (surface: string, api: string): void => {
+    unavailable.push(`${surface}: no ${api} on this host (pi ≥ 0.99)`);
+  };
   // The classifier provider and the reflex/auto router are the pi ≥ 0.99
   // model-registry surfaces and are gated together: a host without
   // registerVirtualModel has no classifier models either, so registering the
@@ -306,7 +312,7 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
     if (env.PI_REFLEX_QUIET !== "1") {
       ctx.ui.notify(
         unavailable.length > 0
-          ? `pi-reflex ready: decision tools (engine loads on first use); not registered on this pi host (needs pi ≥ 0.99): ${unavailable.join(", ")}`
+          ? `pi-reflex ready: decision tools (engine loads on first use); not registered on this pi host: ${unavailable.join("; ")}`
           : "pi-reflex ready: classifier models (reflex/*), reflex/auto router, decision tools (engine loads on first use)",
         "info",
       );
@@ -353,8 +359,9 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
   });
 
   // ── ② classifier provider ────────────────────────────────────────────────
+  // Both registry surfaces are reported here, once: they are skipped together.
   if (modelSurfaces) registerReflexProvider(pi, (modelId) => getNamed(modelId));
-  else unavailable.push("classifier models (reflex/*)");
+  else skip("classifier models (reflex/*) and reflex/auto router", "registerVirtualModel");
 
   // ── ③ virtual model reflex/auto ──────────────────────────────────────────
   // pi 1.1 interop: when a native llama.cpp decision model (api
@@ -406,7 +413,6 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
     },
   };
   if (modelSurfaces) pi.registerVirtualModel<ReflexAutoState>(reflexAuto);
-  else unavailable.push("reflex/auto router");
 
   // ── ④ decision tools (namespace, annotations, structured output) ─────────
   // (exposure is resolved above so session_start can enforce the deferred contract)
@@ -555,7 +561,7 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
   });
 
   // ── ⑥ optional MCP registration (default off: spawns a node process) ─────
-  if (env.PI_REFLEX_MCP === "1" && !hasApi(pi, "registerMcpServer")) unavailable.push("MCP server (PI_REFLEX_MCP=1)");
+  if (env.PI_REFLEX_MCP === "1" && !hasApi(pi, "registerMcpServer")) skip("MCP server (PI_REFLEX_MCP=1)", "registerMcpServer");
   if (env.PI_REFLEX_MCP === "1" && hasApi(pi, "registerMcpServer")) {
     const serverJs = fileURLToPath(new URL("../mcp/server.js", import.meta.url));
     pi.registerMcpServer("reflex", {
@@ -579,7 +585,7 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
   if (unavailable.length > 0) {
     // Printed before the TUI draws, so it is visible at startup on every host.
     console.error(
-      `pi-reflex: not registered on this pi host (needs pi ≥ 0.99): ${unavailable.join(", ")}. ` +
+      `pi-reflex: not registered on this pi host: ${unavailable.join("; ")}. ` +
         "The decision tools still work; update pi to get the rest.",
     );
   }
@@ -613,7 +619,7 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
         `latency: ${latencyLine()}`,
         modelSurfaces
           ? `classifier: ${REFLEX_PROVIDER_ID}/multilingual|english|typed-decisions`
-          : "classifier: unavailable (this pi host has no classifier models; needs pi ≥ 0.99)",
+          : "classifier: unavailable (no registerVirtualModel on this host; classifier models need pi ≥ 0.99)",
         ...(modelSurfaces ? [`reflex/auto tiers: ${tiers}`] : []),
         backendLine,
         `exposure: ${exposure ?? "direct (declared to the model)"}${exposureLine}`,
