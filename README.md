@@ -26,6 +26,14 @@ Installing `pi-reflex` registers the following components:
 - The `reflex/auto` tier router
 - An opt-in prompt-injection guard
 
+**Older pi versions:** the classifier models, the `reflex/auto` router and the
+optional MCP server need pi ≥ 0.99. On an older pi the extension still loads,
+with the decision tools only. The startup banner, `/reflex` and one stderr line
+name what was skipped.
+
+This fallback keeps pi itself usable: versions before 0.99 abort on any
+extension that fails to load, so without it pi would not start at all.
+
 It also serves as a modular library, split into:
 - `pi-reflex/core`: Pure logic with zero native dependencies
 - `pi-reflex/engine`: The ONNX runtime wrapper
