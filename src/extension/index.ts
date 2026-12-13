@@ -18,6 +18,12 @@
  * - optional MCP server registration (PI_REFLEX_MCP=1)
  * - optional prompt-injection guard on context_with_system (PI_REFLEX_GUARD=1)
  *
+ * Older hosts: the classifier provider, reflex/auto and MCP registration need
+ * pi ≥ 0.99. On a host without those APIs the extension still loads with the
+ * decision tools, and the banner, /reflex and one stderr line say what was
+ * skipped. pi < 0.99 aborts startup when a factory throws, so an unguarded
+ * call there made pi itself unstartable while pi-reflex was installed.
+ *
  * pi 1.0 alignment: tool failures return `isError: true` + a structured recovery
  * payload (codemode scripts read structuredContent and can degrade) instead of
  * throwing. The startup banner is on by default (PI_REFLEX_QUIET=1 silences it).
@@ -244,10 +250,33 @@ function deferredWithoutToolSearch(codemodeActive: boolean): string {
   return `pi-reflex: PI_REFLEX_EXPOSURE=deferred but neither tool_search nor codemode is active — the reflex tools are unreachable this session. ${fix}.`;
 }
 
+/**
+ * Whether the host offers an extension API. Every API younger than the
+ * long-standing core (on, registerTool, registerCommand) is optional: a host
+ * without one loses only the surface it backs.
+ */
+function hasApi(pi: ExtensionAPI, name: string): boolean {
+  return typeof (pi as unknown as Record<string, unknown>)[name] === "function";
+}
+
 export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
   const env = deps?.env ?? process.env;
   const { get, getNamed, slot } = makeSlot(deps);
   const cores = createToolCores(get, (ms) => (slot.lastLatencyMs = ms));
+  // Surfaces this host cannot run, filled in as they are reached. pi ≥ 0.99 has
+  // them all; an older host gets the decision tools only.
+  const unavailable: string[] = [];
+  // Each entry names the API it was gated on: that is the observed fact. The
+  // version is where standard pi introduced that API (both are 0.99.0), so a
+  // host with one API but not the other is described by what it actually lacks.
+  const skip = (surface: string, api: string): void => {
+    unavailable.push(`${surface}: no ${api} on this host (pi ≥ 0.99)`);
+  };
+  // The classifier provider and the reflex/auto router are the pi ≥ 0.99
+  // model-registry surfaces and are gated together: a host without
+  // registerVirtualModel has no classifier models either, so registering the
+  // provider would list three "models" it cannot run.
+  const modelSurfaces = hasApi(pi, "registerVirtualModel");
 
   // `codemode`: listed one line each in the codemode tool, callable from scripts.
   // `deferred`: not listed anywhere; tool_search finds and activates it (pi ≥ 1.0
@@ -282,7 +311,9 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
     slot.ui = ctx.ui;
     if (env.PI_REFLEX_QUIET !== "1") {
       ctx.ui.notify(
-        "pi-reflex ready: classifier models (reflex/*), reflex/auto router, decision tools (engine loads on first use)",
+        unavailable.length > 0
+          ? `pi-reflex ready: decision tools (engine loads on first use); not registered on this pi host: ${unavailable.join("; ")}`
+          : "pi-reflex ready: classifier models (reflex/*), reflex/auto router, decision tools (engine loads on first use)",
         "info",
       );
     }
@@ -328,7 +359,9 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
   });
 
   // ── ② classifier provider ────────────────────────────────────────────────
-  registerReflexProvider(pi, (modelId) => getNamed(modelId));
+  // Both registry surfaces are reported here, once: they are skipped together.
+  if (modelSurfaces) registerReflexProvider(pi, (modelId) => getNamed(modelId));
+  else skip("classifier models (reflex/*) and reflex/auto router", "registerVirtualModel");
 
   // ── ③ virtual model reflex/auto ──────────────────────────────────────────
   // pi 1.1 interop: when a native llama.cpp decision model (api
@@ -336,7 +369,8 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
   // classifies through the running llama-server; otherwise (or on failure) it
   // uses the local ONNX engine. PI_REFLEX_ROUTER_BACKEND=local pins local.
   let lastRouterBackend: { backend: "native" | "local" | "degraded"; nativeModel?: string; at: number } | null = null;
-  pi.registerVirtualModel<ReflexAutoState>({
+  // Built on every host (a plain object); registered only where virtual models exist.
+  const reflexAuto: Parameters<typeof pi.registerVirtualModel<ReflexAutoState>>[0] = {
     provider: REFLEX_PROVIDER_ID,
     id: "auto",
     name: "Reflex Auto",
@@ -377,7 +411,8 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
       lastRouterBackend = { backend: out.backend, ...(out.state.nativeModel ? { nativeModel: out.state.nativeModel } : {}), at: out.state.at };
       return { model: out.model, thinkingLevel: out.thinkingLevel, state: out.state };
     },
-  });
+  };
+  if (modelSurfaces) pi.registerVirtualModel<ReflexAutoState>(reflexAuto);
 
   // ── ④ decision tools (namespace, annotations, structured output) ─────────
   // (exposure is resolved above so session_start can enforce the deferred contract)
@@ -526,7 +561,8 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
   });
 
   // ── ⑥ optional MCP registration (default off: spawns a node process) ─────
-  if (env.PI_REFLEX_MCP === "1") {
+  if (env.PI_REFLEX_MCP === "1" && !hasApi(pi, "registerMcpServer")) skip("MCP server (PI_REFLEX_MCP=1)", "registerMcpServer");
+  if (env.PI_REFLEX_MCP === "1" && hasApi(pi, "registerMcpServer")) {
     const serverJs = fileURLToPath(new URL("../mcp/server.js", import.meta.url));
     pi.registerMcpServer("reflex", {
       command: process.execPath,
@@ -544,6 +580,14 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
       const messages = await guard.process(event.messages);
       return messages ? { messages } : undefined;
     });
+  }
+
+  if (unavailable.length > 0) {
+    // Printed before the TUI draws, so it is visible at startup on every host.
+    console.error(
+      `pi-reflex: not registered on this pi host: ${unavailable.join("; ")}. ` +
+        "The decision tools still work; update pi to get the rest.",
+    );
   }
 
   pi.registerCommand("reflex", {
@@ -566,18 +610,27 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
           : "";
       const backendMode = routerBackendFromEnv(env);
       const nativeSeen = lastRouterBackend?.nativeModel ? ` (${NATIVE_PROVIDER_ID}/${lastRouterBackend.nativeModel})` : "";
-      const backendLine =
-        `router backend: ${backendMode}` +
-        (lastRouterBackend ? ` · last turn: ${lastRouterBackend.backend}${nativeSeen}` : " · no turns routed yet");
+      const backendLine = !modelSurfaces
+        ? "router: unavailable (this pi host has no registerVirtualModel; needs pi ≥ 0.99)"
+        : `router backend: ${backendMode}` +
+          (lastRouterBackend ? ` · last turn: ${lastRouterBackend.backend}${nativeSeen}` : " · no turns routed yet");
       const parts = [
         `engine: ${status}${slot.lastLatencyMs ? ` · last call ${slot.lastLatencyMs.toFixed(0)}ms` : ""}`,
         `latency: ${latencyLine()}`,
-        `classifier: ${REFLEX_PROVIDER_ID}/multilingual|english|typed-decisions`,
-        `reflex/auto tiers: ${tiers}`,
+        modelSurfaces
+          ? `classifier: ${REFLEX_PROVIDER_ID}/multilingual|english|typed-decisions`
+          : "classifier: unavailable (no registerVirtualModel on this host; classifier models need pi ≥ 0.99)",
+        ...(modelSurfaces ? [`reflex/auto tiers: ${tiers}`] : []),
         backendLine,
         `exposure: ${exposure ?? "direct (declared to the model)"}${exposureLine}`,
         `guard: ${guard ? `${guard.stats.checked} checked, ${guard.stats.flagged} flagged${guard.stats.tripped ? " (tripped)" : ""}` : "off (PI_REFLEX_GUARD=1)"}`,
-        `mcp: ${env.PI_REFLEX_MCP === "1" ? "registered" : "off (PI_REFLEX_MCP=1)"}`,
+        `mcp: ${
+          env.PI_REFLEX_MCP !== "1"
+            ? "off (PI_REFLEX_MCP=1)"
+            : hasApi(pi, "registerMcpServer")
+              ? "registered"
+              : "unavailable (this pi host has no registerMcpServer; needs pi ≥ 0.99)"
+        }`,
         `startup banner: ${env.PI_REFLEX_QUIET === "1" ? "off (PI_REFLEX_QUIET=1)" : "on"}`,
       ];
       ctx.ui.notify(`pi-reflex:\n${parts.join("\n")}`, "info");

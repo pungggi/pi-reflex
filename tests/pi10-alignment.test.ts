@@ -7,6 +7,8 @@
  *   (no codemode either), it activates tool_search if the host registered it
  * - tool failures return isError results with structured recovery payloads
  *   (codemode scripts read structuredContent) instead of throwing
+ * - pi < 0.99 hosts (no registerVirtualModel / registerMcpServer): the extension
+ *   still loads with the decision tools; the skipped surfaces are reported
  */
 import { describe, expect, it, vi } from "vitest";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -55,6 +57,8 @@ interface ActivateOpts {
   allToolNames?: string[] | null;
   /** Simulate a pi ≥ 0.99 host without the tool introspection APIs. */
   noIntrospection?: boolean;
+  /** Simulate a pi < 0.99 host: no virtual models, MCP registration or tool renderers. */
+  legacyHost?: boolean;
   /** Test seam: home dir for the dedupe-nudge harness-in-use check. */
   homeDir?: string;
   /** Test seam: state file path for the dedupe nudge. */
@@ -68,22 +72,28 @@ function activateCapturing(env: Record<string, string | undefined>, loadEngine?:
   const activeTools = opts.activeTools ?? [];
   const allToolNames = opts.allToolNames === null ? [] : (opts.allToolNames ?? ["tool_search"]);
   const setActiveCalls: string[][] = [];
+  const providers: string[] = [];
+  const virtualModels: unknown[] = [];
+  const mcpServers: string[] = [];
   const pi: Record<string, unknown> = {
-    registerProvider: () => {},
-    registerVirtualModel: () => {},
+    registerProvider: (name: string) => providers.push(name),
+    registerVirtualModel: (model: unknown) => virtualModels.push(model),
     registerTool: (def: CapturedTool) => tools.push(def),
     registerCommand: (name: string, def: { handler: (args: string, ctx: unknown) => Promise<void> }) => commands.set(name, def),
-    registerMcpServer: () => {},
+    registerMcpServer: (name: string) => mcpServers.push(name),
     registerToolRenderer: () => {},
     on: (event: string, handler: (event: unknown, ctx: unknown) => Promise<unknown>) => handlers.set(event, handler),
   };
+  if (opts.legacyHost) {
+    for (const api of ["registerVirtualModel", "registerMcpServer", "registerToolRenderer"]) delete pi[api];
+  }
   if (!opts.noIntrospection) {
     pi.getActiveTools = () => [...activeTools];
     pi.getAllTools = () => allToolNames.map((name) => ({ name }));
     pi.setActiveTools = (names: string[]) => setActiveCalls.push([...names]);
   }
   activate(pi as never, { env, loadEngine, homeDir: opts.homeDir, nudgeStatePath: opts.nudgeStatePath });
-  return { tools, handlers, commands, setActiveCalls };
+  return { tools, handlers, commands, setActiveCalls, providers, virtualModels, mcpServers };
 }
 
 describe("PI_REFLEX_EXPOSURE (pi ≥ 1.0 deferred exposure)", () => {
@@ -354,5 +364,88 @@ describe("pi 1.1 latency telemetry (tool_execution_end.durationMs)", () => {
   it("reports no calls yet before any reflex tool ran", async () => {
     const status = await refLexStatus([]);
     expect(status).toMatch(/latency: no calls yet/);
+  });
+});
+
+describe("pi < 0.99 host: a missing newer API must not fail the whole extension", () => {
+  // pi before 0.99 aborts startup when a factory throws ("Failed to load extension:
+  // ... is not a function"), so one unguarded call made pi itself unstartable
+  // while pi-reflex was installed.
+  const TOOL_NAMES = ["reflex_decide", "reflex_judge", "reflex_rate", "reflex_route"];
+
+  async function reflexStatus(env: Record<string, string | undefined>, opts: ActivateOpts = {}): Promise<string> {
+    const { commands } = activateCapturing(env, undefined, opts);
+    const messages: string[] = [];
+    await commands.get("reflex")!.handler("", { ui: { notify: (m: string) => messages.push(m) } });
+    return messages.join("\n");
+  }
+
+  it("registers the decision tools and /reflex, skips the model-registry surfaces, warns once", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { tools, commands, providers, virtualModels, mcpServers } = activateCapturing({}, undefined, { legacyHost: true });
+      expect(tools.map((t) => t.name)).toEqual(TOOL_NAMES);
+      expect(commands.has("reflex")).toBe(true);
+      // Classifier models ride on the same pi ≥ 0.99 registry as virtual models: on an
+      // older host the provider would list three models it cannot run.
+      expect(providers).toEqual([]);
+      expect(virtualModels).toEqual([]);
+      expect(mcpServers).toEqual([]);
+      expect(err).toHaveBeenCalledTimes(1);
+      const warning = String(err.mock.calls[0]![0]);
+      expect(warning).toMatch(/pi ≥ 0\.99/);
+      expect(warning).toMatch(/no registerVirtualModel on this host/);
+      expect(warning).toMatch(/classifier models \(reflex\/\*\)/);
+      expect(warning).toMatch(/reflex\/auto router/);
+      expect(warning).not.toMatch(/MCP/); // PI_REFLEX_MCP is off: not a gap
+    } finally {
+      err.mockRestore();
+    }
+  });
+
+  it("banner and /reflex report what was skipped instead of claiming it", async () => {
+    const { handlers } = activateCapturing({ PI_REFLEX_DEDUPE_NUDGE_DAYS: "0" }, undefined, { legacyHost: true });
+    const calls: Notification[] = [];
+    await handlers.get("session_start")!(undefined, {
+      ui: { notify: (message: string, level = "info") => calls.push({ message, level }) },
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.message).toBe(
+      "pi-reflex ready: decision tools (engine loads on first use); not registered on this pi host: classifier models (reflex/*) and reflex/auto router: no registerVirtualModel on this host (pi ≥ 0.99)",
+    );
+
+    const status = await reflexStatus({}, { legacyHost: true });
+    expect(status).toMatch(/classifier: unavailable .*registerVirtualModel/);
+    expect(status).toMatch(/router: unavailable .*registerVirtualModel/);
+    expect(status).not.toContain("reflex/auto tiers");
+    expect(status).not.toMatch(/router backend/);
+  });
+
+  it("PI_REFLEX_MCP=1 without registerMcpServer warns instead of throwing", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(activateCapturing({ PI_REFLEX_MCP: "1" }, undefined, { legacyHost: true }).mcpServers).toEqual([]);
+      expect(String(err.mock.calls[0]![0])).toMatch(/MCP server \(PI_REFLEX_MCP=1\): no registerMcpServer on this host/);
+      const status = await reflexStatus({ PI_REFLEX_MCP: "1" }, { legacyHost: true });
+      expect(status).toMatch(/mcp: unavailable .*registerMcpServer/);
+    } finally {
+      err.mockRestore();
+    }
+  });
+
+  it("a host with the full API registers everything and stays silent", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { providers, virtualModels, mcpServers } = activateCapturing({ PI_REFLEX_MCP: "1" });
+      expect(providers).toEqual(["reflex"]);
+      expect(virtualModels).toHaveLength(1);
+      expect(mcpServers).toEqual(["reflex"]);
+      expect(err).not.toHaveBeenCalled();
+      const status = await reflexStatus({ PI_REFLEX_MCP: "1" });
+      expect(status).toMatch(/mcp: registered/);
+      expect(status).toMatch(/router backend/);
+    } finally {
+      err.mockRestore();
+    }
   });
 });
