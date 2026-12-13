@@ -3,8 +3,6 @@
 All notable changes to `pi-reflex`. Releases are published by pushing a `v*`
 tag (CI-only; see [docs/PUBLISHING.md](docs/PUBLISHING.md)).
 
-## Unreleased
-
 ## 0.4.0 - 2026-12-13
 
 - **Older pi hosts load again**: `pi.registerVirtualModel` was called
