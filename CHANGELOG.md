@@ -5,6 +5,8 @@ tag (CI-only; see [docs/PUBLISHING.md](docs/PUBLISHING.md)).
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-13
+
 - **Older pi hosts load again**: `pi.registerVirtualModel` was called
   unconditionally, so pi < 0.99 aborted at startup with
   `Failed to load extension: pi.registerVirtualModel is not a function`.
@@ -36,6 +38,8 @@ tag (CI-only; see [docs/PUBLISHING.md](docs/PUBLISHING.md)).
 - Guard regression test fixed: the "tripped stays inert" case previously
   passed via an accidental loader throw instead of exercising inertness.
 - `typebox` peer range pinned to `>=1.0.0`.
+- The npm package now ships `CHANGELOG.md`, so pi can list new entries under
+  extension updates.
 
 ## 0.3.2
 
