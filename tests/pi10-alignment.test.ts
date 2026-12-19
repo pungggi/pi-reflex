@@ -109,7 +109,7 @@ describe("PI_REFLEX_EXPOSURE (codemode default since 0.5.0; direct/deferred opt-
     expect(activateCapturing({ PI_REFLEX_EXPOSURE: "hidden" }).tools.every((t) => t.exposure === "codemode")).toBe(true);
   });
 
-  it("warns on unrecognized values (stderr); direct is the silent explicit no-op", () => {
+  it("warns on unrecognized values (stderr); recognized values stay silent", () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       activateCapturing({ PI_REFLEX_EXPOSURE: "hidden" });

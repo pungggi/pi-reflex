@@ -292,9 +292,11 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
       ? (env.PI_REFLEX_EXPOSURE as "direct" | "deferred")
       : "codemode";
   // Unrecognized values used to fall back to `direct` silently — e.g. a user
-  // setting `hidden` (a valid pi exposure this env does not support) would get the
-  // tools declared to the model against their intent. Warn loudly instead; the
-  // recognized values (including the default `codemode`) stay silent.
+  // setting `hidden` would get the tools declared to the model against their
+  // intent. They now warn loudly and fall back to `codemode`, which at least
+  // keeps the tools out of the declared tool list (codemode scripts can still
+  // call them). The recognized values (including the default `codemode`) stay
+  // silent.
   if (
     env.PI_REFLEX_EXPOSURE &&
     env.PI_REFLEX_EXPOSURE !== "codemode" &&
