@@ -3,6 +3,16 @@
 All notable changes to `pi-reflex`. Releases are published by pushing a `v*`
 tag (CI-only; see [docs/PUBLISHING.md](docs/PUBLISHING.md)).
 
+## Unreleased
+
+- **Codemode exposure by default**: the four decision tools register with
+  `exposure: "codemode"`. They stay callable from codemode scripts
+  (`tools.reflex_decide` etc.) and are listed one line each in the codemode
+  section, but are no longer declared to the model, so their declarations
+  (name, description, input schema — ~440 tokens for all four) leave every
+  prompt. `PI_REFLEX_EXPOSURE=direct` declares them to the model as before;
+  `deferred` still hides them until `tool_search` finds them.
+
 ## 0.4.0 - 2026-12-13
 
 - **Older pi hosts load again**: `pi.registerVirtualModel` was called
