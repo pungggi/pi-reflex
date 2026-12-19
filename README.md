@@ -113,14 +113,19 @@ if ("reflex_judge" in tools) {
 }
 ```
 
-Keep the tools out of the model's tool list with `PI_REFLEX_EXPOSURE`:
+The four tools default to **codemode** exposure (pi-reflex 0.5.0): they are not
+declared to the model, so their schemas leave every prompt, and codemode scripts
+call them directly as `tools.reflex_decide`, `tools.reflex_judge`, `tools.reflex_rate`
+and `tools.reflex_route` (the example above is such a script). `PI_REFLEX_EXPOSURE`
+overrides this:
 
-- `codemode`: listed one line each in the `codemode` tool, callable from scripts.
+- `codemode` (default): listed one line each in the `codemode` tool, callable from scripts.
 - `deferred`: listed nowhere; `tool_search` finds and activates them on demand
   (pi ≥ 1.0 keeps deferred tools across resume/`/reload`). Requires `tool_search`:
   on `session_start` the extension checks, warns when it is missing, and activates
   `tool_search` itself if nothing else could reach the tools.
-- `direct` (default): declared to the model normally; also callable from scripts.
+- `direct`: declared to the model normally; also callable from scripts. Use it if
+  you want the model to call the tools without a codemode script in between.
 
 `/reflex` shows the effective exposure, `tool_search` state, and per-tool latency telemetry (pi ≥ 1.1: call count and p50/p95 from `tool_execution_end.durationMs`).
 
@@ -239,7 +244,7 @@ Provides a zero-dependency stdio MCP server that exposes the same four tools to 
 | `PI_REFLEX_NATIVE_CLASSIFIER`       | decision-model id (e.g. `Laya`)                                  | pin a specific llama.cpp decision model (pi ≥ 1.1)             |
 | `PI_REFLEX_GUARD`                   | `1` \| `0` (`0`)                                                  | prompt-injection guard                                         |
 | `PI_REFLEX_GUARD_THRESHOLD`         | 0–1 (`0.75`)                                                      | guard flag threshold                                           |
-| `PI_REFLEX_EXPOSURE`                | `direct` \| `codemode` \| `deferred` (`direct`)                   | tool visibility to the model                                   |
+| `PI_REFLEX_EXPOSURE`                | `codemode` \| `direct` \| `deferred` (`codemode`)                 | exposure of the decision tools: declared to the model, script-only, or deferred |
 | `PI_REFLEX_MCP`                     | `1` \| `0` (`0`)                                                  | register the MCP server for the session                        |
 | `PI_REFLEX_QUIET`                   | `1` \| `0` (`0`)                                                  | silence the startup banner (`/reflex` always shows status)     |
 | `PI_REFLEX_DEDUPE_NUDGE_DAYS`       | days (`10`)                                                       | remind every N days to run `/refine --proposer dedupe` (grows the D1 calibration corpus); `0` disables |

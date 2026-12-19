@@ -1,6 +1,7 @@
 /**
  * pi 1.0 alignment (feat/pi-1.0-alignment):
- * - PI_REFLEX_EXPOSURE accepts `deferred` next to `codemode` (unknown → default direct)
+ * - PI_REFLEX_EXPOSURE accepts `deferred` next to `codemode`; the default flipped
+ *   to `codemode` in 0.5.0 (unknown values warn and fall back to codemode)
  * - startup banner is on by default; PI_REFLEX_QUIET=1 silences it
  * - `deferred` exposure enforces its own contract on session_start: without an
  *   active tool_search it warns — and when nothing could reach the tools at all
@@ -96,24 +97,25 @@ function activateCapturing(env: Record<string, string | undefined>, loadEngine?:
   return { tools, handlers, commands, setActiveCalls, providers, virtualModels, mcpServers };
 }
 
-describe("PI_REFLEX_EXPOSURE (pi ≥ 1.0 deferred exposure)", () => {
+describe("PI_REFLEX_EXPOSURE (codemode default since 0.5.0; direct/deferred opt-outs)", () => {
   it.each(["codemode", "deferred"] as const)("accepts %s for all four tools", (value) => {
     const { tools } = activateCapturing({ PI_REFLEX_EXPOSURE: value });
     expect(tools.map((t) => t.name)).toEqual(["reflex_decide", "reflex_judge", "reflex_rate", "reflex_route"]);
     expect(tools.map((t) => t.exposure)).toEqual([value, value, value, value]);
   });
 
-  it("defaults to direct (undefined) and rejects unknown values", () => {
-    expect(activateCapturing({}).tools.every((t) => t.exposure === undefined)).toBe(true);
-    expect(activateCapturing({ PI_REFLEX_EXPOSURE: "hidden" }).tools.every((t) => t.exposure === undefined)).toBe(true);
+  it("defaults to codemode on all four tools and falls back to it on unknown values", () => {
+    expect(activateCapturing({}).tools.map((t) => t.exposure)).toEqual(["codemode", "codemode", "codemode", "codemode"]);
+    expect(activateCapturing({ PI_REFLEX_EXPOSURE: "hidden" }).tools.every((t) => t.exposure === "codemode")).toBe(true);
   });
 
-  it("warns on unrecognized values (stderr); direct is the silent explicit no-op", () => {
+  it("warns on unrecognized values (stderr); recognized values stay silent", () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       activateCapturing({ PI_REFLEX_EXPOSURE: "hidden" });
       expect(err).toHaveBeenCalledTimes(1);
       expect(String(err.mock.calls[0]![0])).toMatch(/PI_REFLEX_EXPOSURE='hidden'.*codemode \| deferred \| direct/);
+      expect(String(err.mock.calls[0]![0])).toMatch(/using codemode/);
       err.mockClear();
       activateCapturing({ PI_REFLEX_EXPOSURE: "model-only" });
       expect(err).toHaveBeenCalledTimes(1); // any unsupported value warns, not just 'hidden'
@@ -282,7 +284,7 @@ describe("deferred exposure without tool_search (session_start guard)", () => {
     expect(calls[0]!.message).toMatch(/unreachable this session/);
   });
 
-  it("stays silent without deferred exposure (default direct)", async () => {
+  it("stays silent without deferred exposure (default codemode)", async () => {
     const { handlers, setActiveCalls } = activateCapturing({ PI_REFLEX_QUIET: "1" }, undefined, {});
     const calls: Notification[] = [];
     await handlers.get("session_start")!(undefined, { ui: { notify: (m: string, l: string) => calls.push({ message: m, level: l }) } });

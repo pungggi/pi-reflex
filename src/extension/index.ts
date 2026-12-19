@@ -9,7 +9,8 @@
  *
  * Registers (pi ≥ 0.99; aligned with pi 1.0's leaner codemode):
  * - 4 decision tools with structured output (namespace `reflex`, read-only;
- *   PI_REFLEX_EXPOSURE=codemode|deferred keeps them out of the model's tool list)
+ *   codemode exposure by default since 0.5.0 — callable from scripts, not
+ *   declared to the model; PI_REFLEX_EXPOSURE=direct|deferred overrides)
  * - compact tool renderers via pi.registerToolRenderer (pi ≥ 1.0.1): one-line
  *   results for the registered tools, the MCP-served copies
  *   (mcp__reflex__reflex_*), and reflex calls in resumed sessions / HTML exports
@@ -278,18 +279,24 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
   // provider would list three "models" it cannot run.
   const modelSurfaces = hasApi(pi, "registerVirtualModel");
 
-  // `codemode`: listed one line each in the codemode tool, callable from scripts.
-  // `deferred`: not listed anywhere; tool_search finds and activates it (pi ≥ 1.0
-  // keeps deferred tools across resume//reload). Both keep the tools out of the
-  // model's tool list.
+  // Default exposure is `codemode` (0.5.0): the four tools are listed one line
+  // each in the codemode tool and callable from scripts (tools.reflex_*), but no
+  // longer declared to the model — their declarations (name, description, input
+  // schema; ~440 tokens for all four) leave every prompt. Nothing is lost: codemode
+  // scripts call them by name, and the model can still activate them explicitly
+  // (tool_search / setActiveTools). `deferred` keeps them out of the codemode
+  // listing too — tool_search finds and activates them (pi ≥ 1.0 keeps deferred
+  // tools across resume//reload). `direct` declares them to the model as before.
   const exposure =
-    env.PI_REFLEX_EXPOSURE === "codemode" || env.PI_REFLEX_EXPOSURE === "deferred"
-      ? (env.PI_REFLEX_EXPOSURE as "codemode" | "deferred")
-      : undefined;
+    env.PI_REFLEX_EXPOSURE === "direct" || env.PI_REFLEX_EXPOSURE === "deferred"
+      ? (env.PI_REFLEX_EXPOSURE as "direct" | "deferred")
+      : "codemode";
   // Unrecognized values used to fall back to `direct` silently — e.g. a user
-  // setting `hidden` (a valid pi exposure this env does not support) would get the
-  // tools declared to the model against their intent. Warn loudly instead;
-  // `direct` is the documented explicit no-op and stays silent.
+  // setting `hidden` would get the tools declared to the model against their
+  // intent. They now warn loudly and fall back to `codemode`, which at least
+  // keeps the tools out of the declared tool list (codemode scripts can still
+  // call them). The recognized values (including the default `codemode`) stay
+  // silent.
   if (
     env.PI_REFLEX_EXPOSURE &&
     env.PI_REFLEX_EXPOSURE !== "codemode" &&
@@ -297,7 +304,7 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
     env.PI_REFLEX_EXPOSURE !== "direct"
   ) {
     console.error(
-      `pi-reflex: ignoring PI_REFLEX_EXPOSURE='${env.PI_REFLEX_EXPOSURE}' — expected codemode | deferred | direct; using direct`,
+      `pi-reflex: ignoring PI_REFLEX_EXPOSURE='${env.PI_REFLEX_EXPOSURE}' — expected codemode | deferred | direct; using codemode`,
     );
   }
 
@@ -438,7 +445,7 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
     promptSnippet: "Make a fast calibrated choice among options (reflex_decide) instead of asking the LLM to classify",
     namespace,
     annotations,
-    ...(exposure ? { exposure } : {}),
+    exposure,
     parameters: REFLEX_TOOL_SCHEMAS.decide.parameters,
     outputSchema: REFLEX_TOOL_SCHEMAS.decide.outputSchema,
     async execute(_id, params, _signal?, _onUpdate?, ctx?) {
@@ -459,7 +466,7 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
     promptSnippet: "Get a calibrated P(true) for a yes/no question (reflex_judge) instead of asking the LLM to guess",
     namespace,
     annotations,
-    ...(exposure ? { exposure } : {}),
+    exposure,
     parameters: REFLEX_TOOL_SCHEMAS.judge.parameters,
     outputSchema: REFLEX_TOOL_SCHEMAS.judge.outputSchema,
     async execute(_id, params, _signal?, _onUpdate?, ctx?) {
@@ -479,7 +486,7 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
     description: "Calibrated rating on an ordinal rubric (expected level + distribution).",
     namespace,
     annotations,
-    ...(exposure ? { exposure } : {}),
+    exposure,
     parameters: REFLEX_TOOL_SCHEMAS.rate.parameters,
     outputSchema: REFLEX_TOOL_SCHEMAS.rate.outputSchema,
     async execute(_id, params, _signal?, _onUpdate?, ctx?) {
@@ -500,7 +507,7 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
     promptSnippet: "Use reflex_route on new user messages to pick the model tier cheaply before starting work",
     namespace,
     annotations,
-    ...(exposure ? { exposure } : {}),
+    exposure,
     parameters: REFLEX_TOOL_SCHEMAS.route.parameters,
     outputSchema: REFLEX_TOOL_SCHEMAS.route.outputSchema,
     async execute(_id, params, _signal?, _onUpdate?, ctx?) {
@@ -614,6 +621,12 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
         ? "router: unavailable (this pi host has no registerVirtualModel; needs pi ≥ 0.99)"
         : `router backend: ${backendMode}` +
           (lastRouterBackend ? ` · last turn: ${lastRouterBackend.backend}${nativeSeen}` : " · no turns routed yet");
+      const exposureLabel =
+        exposure === "direct"
+          ? "direct (declared to the model)"
+          : exposure === "deferred"
+            ? "deferred (tool_search finds and activates)"
+            : "codemode (default: not declared, callable from scripts)";
       const parts = [
         `engine: ${status}${slot.lastLatencyMs ? ` · last call ${slot.lastLatencyMs.toFixed(0)}ms` : ""}`,
         `latency: ${latencyLine()}`,
@@ -622,7 +635,7 @@ export default function activate(pi: ExtensionAPI, deps?: ExtensionDeps): void {
           : "classifier: unavailable (no registerVirtualModel on this host; classifier models need pi ≥ 0.99)",
         ...(modelSurfaces ? [`reflex/auto tiers: ${tiers}`] : []),
         backendLine,
-        `exposure: ${exposure ?? "direct (declared to the model)"}${exposureLine}`,
+        `exposure: ${exposureLabel}${exposureLine}`,
         `guard: ${guard ? `${guard.stats.checked} checked, ${guard.stats.flagged} flagged${guard.stats.tripped ? " (tripped)" : ""}` : "off (PI_REFLEX_GUARD=1)"}`,
         `mcp: ${
           env.PI_REFLEX_MCP !== "1"
