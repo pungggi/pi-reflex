@@ -3,7 +3,7 @@
 All notable changes to `pi-reflex`. Releases are published by pushing a `v*`
 tag (CI-only; see [docs/PUBLISHING.md](docs/PUBLISHING.md)).
 
-## Unreleased
+## 0.5.0 - 2026-12-20
 
 - **Codemode exposure by default**: the four decision tools register with
   `exposure: "codemode"`. They stay callable from codemode scripts
